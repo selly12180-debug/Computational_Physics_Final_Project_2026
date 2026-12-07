@@ -18,6 +18,8 @@ SEPARATION = 0.30
 BELT_MAX = 6.0
 BELT_ACCEL = 0.2682
 
+
+# AI 활용: GPT에 시뮬레이션 조건의 실수값을 허용오차 내에서 비교하도록 요청함.
 def close(a, b):
     try:
         return math.isclose(float(a), b, rel_tol=1e-8, abs_tol=1e-9)
@@ -25,6 +27,8 @@ def close(a, b):
         return False
 
 
+# AI 활용: GPT에 30초 관측 상한과 탈락하지 않은 물체의 생존시간 처리,
+# 비정상적인 탈락시간 검사를 구현하도록 요청함.
 def observed_time(value):
     # None means the body survived the entire observation window.
     if value is None:
@@ -35,9 +39,8 @@ def observed_time(value):
     return min(value, DURATION)
 
 
-# 연구자 판단: 두 물체가 모두 살아남는 시간을 최대화하기 위해 공동 생존시간을 min(T_sphere, T_can)으로 설정함.
-# AI 요청 요약: 동일 조건의 충돌 ON 결과를 읽어 각 물체 및 공동 생존시간을 학습 데이터로 만들어 줘.
-# sum 옵션은 대안이며 최종 공동 생존시간 분석은 min을 사용함.
+# AI 활용: GPT에 JSON 결과 중 충돌 ON 및 동일한 시뮬레이션 조건의 데이터만
+# 선별하고, 개별·공동생존시간 계산 및 중복 각도 검사를 자동화하도록 요청함.
 def load_data(folder, shape, joint):
     records = {}
     for path in sorted(folder.glob('v8_*_on.json')):
@@ -65,17 +68,17 @@ def load_data(folder, shape, joint):
 def model_for(degree, alpha):
     # Transformations are fitted inside each CV training fold (no leakage).
     reg = LinearRegression() if alpha == 0 else Ridge(alpha=alpha)
+    # AI 활용: 수업에서 다룬 다항회귀와 Ridge의 전처리 및 학습을 하나의
+    # 파이프라인으로 구성하여 교차검증 중 데이터 누출을 방지하도록 GPT에 요청함.
     return make_pipeline(PolynomialFeatures(degree=degree, include_bias=False),
                          StandardScaler(), reg)
 
 
-# 수업에서 학습한 다항회귀·Ridge 회귀를 사용함(model_for).
-# 연구자 판단: 수업에서 배운 다항회귀와 Ridge를 사용해 경사각에 따른 생존시간을 예측하고자 함.
-# AI 요청 요약: 적은 표본에서 다항식 차수와 alpha 후보를 비교하고 선형회귀 기준 성능도 계산해 줘.
-# Leave-one-out 교차검증 및 후보 범위는 AI가 제안한 구현이며 독립 최종 검증은 아님.
 def fit_models(X, y, upper):
-    # 초기 소규모 각도 데이터에 대해 모델 복잡도를 제한함. LOOCV is for model selection,
+    # With seven angles, keep complexity low. LOOCV is for model selection,
     # not an independent final test of the selected model.
+    # AI 활용: GPT에 LOOCV를 이용해 다항식 차수와 정규화 계수의 조합을
+    # 자동으로 비교하고, 최소 MSE 모델 및 선형회귀 기준 오차를 구하도록 요청함.
     candidates = []
     for degree in range(1, min(5, len(X)-2)+1):
         for alpha in [0., .001, .01, .1, 1., 10.]:
@@ -90,6 +93,8 @@ def fit_models(X, y, upper):
     return model, degree, alpha, mse, baseline_mse, candidates
 
 
+# AI 활용: GPT에 프로젝트의 시뮬레이션 및 모델 비교 결과를 CSV로
+# 자동 저장하는 함수를 구현하도록 요청함.
 def save_csv(path, rows):
     with path.open('w', newline='', encoding='utf-8-sig') as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -97,8 +102,8 @@ def save_csv(path, rows):
         writer.writerows(rows)
 
 
-# 연구 목적: 회귀 예측값만으로 최적화 성공을 판단하지 않고 후보 각도의 실제 시뮬레이션 결과를 확인하기 위함.
-# AI 요청 요약: 예측 후보를 같은 실험 조건으로 재실행할 수 있는 명령을 출력해 줘.
+# AI 활용: GPT에 예측된 후보 각도를 시뮬레이션으로 검증할 수 있도록
+# 기존 dynamics_v8.py의 실행 명령을 자동 생성하도록 요청함.
 def command(angle, shape, dt=DT):
     return (f'python dynamics_v8.py --shape {shape} --angle {angle:.8g} '
             f'--dt {dt:g} --separation {SEPARATION:g} --duration {DURATION:g} '
@@ -106,6 +111,8 @@ def command(angle, shape, dt=DT):
 
 
 def main():
+    # AI 활용: GPT에 데이터 폴더, 물체 모양, 공동생존시간 정의 등을
+    # 명령행에서 선택하고 입력 데이터의 개수를 검사하도록 요청함.
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--folder', type=Path, default=Path(__file__).resolve().parent)
     ap.add_argument('--shape', choices=['sphere', 'ellipsoid'], default='sphere')
@@ -119,8 +126,8 @@ def main():
         ap.error(f'Only {len(rows)} matching Collision ON results. Need at least 5. '
                  'Check --folder, --shape and simulation parameters.')
     X = np.array([r['angle_deg'] for r in rows]).reshape(-1, 1)
-    # 연구자 판단: 경사각을 독립변수로 두고 두 물체의 공동 생존시간을 최대화하는 각도를 탐색함.
-    # AI 요청 요약: 관측 범위 안에서 회귀 예측의 최대 후보와 아직 시험하지 않은 후보를 찾아 줘.
+    # AI 활용: GPT에 관측된 각도 범위 내에서 0.05도 간격의 예측 격자를
+    # 생성하고 개별 및 공동생존시간을 공통 구조로 분석하도록 요청함.
     # Search inside the sampled domain; do not extrapolate.
     low, high = X.min(), X.max()
     grid = np.unique(np.r_[np.arange(low, high + 1e-9, .05), X.ravel(), high])
@@ -129,8 +136,6 @@ def main():
                ('sphere_s', 'Watermelon', DURATION),
                ('joint_s', 'Both survive' if args.joint == 'min' else 'Sum of lifetimes',
                 DURATION if args.joint == 'min' else 2*DURATION)]
-    # 연구 목적: 한 물체의 생존시간 증가와 두 물체의 공동 생존시간 증가를 구별해 평가하기 위함.
-    # AI 요청 요약: 개별 및 공동 생존시간에 대해 관측 최대값과 예측 최대값을 표와 그래프로 정리해 줘.
     summaries, scores = [], []
     fig, axs = plt.subplots(3, 1, figsize=(8, 10), constrained_layout=True)
     print(f'Angles: {X.ravel().tolist()} | joint={args.joint}')
@@ -142,6 +147,8 @@ def main():
         y = np.array([r[key] for r in rows])
         model, degree, alpha, mse, baseline, candidates = fit_models(X, y, upper)
         raw = model.predict(grid)
+        # AI 활용: GPT에 예측시간을 관측 범위로 제한하고, 관측 최댓값과
+        # 예측 최댓값 및 아직 시험하지 않은 후보 각도를 추출하도록 요청함.
         pred = np.clip(raw, 0, upper)
         best = int(np.argmax(pred))
         observed = int(np.argmax(y))
@@ -150,6 +157,8 @@ def main():
         new = np.array([not np.any(np.isclose(a, X.ravel(), atol=1e-8, rtol=0))
                         for a in grid.ravel()])
         untested = int(np.argmax(np.where(new, pred, -np.inf))) if new.any() else best
+        # AI 활용: GPT에 모델별 오차와 관측·예측 최적 각도를 정리하고
+        # 후속 시뮬레이션 실행 명령을 함께 출력하도록 요청함.
         summary = dict(objective=key, degree=degree, alpha=alpha,
                        loocv_mse=mse, linear_loocv_mse=baseline,
                        measured_best_angle=float(X[observed, 0]),
@@ -169,12 +178,15 @@ def main():
         print('  Try new candidate: ' + command(grid[untested,0], args.shape))
         ax.scatter(X.ravel(), y, label='Simulation data', zorder=3)
         ax.plot(grid.ravel(), pred, label=f'Polynomial d={degree}, alpha={alpha:g}')
+        # AI 활용: GPT에 예측 최댓값을 별표로 표시하도록 요청함.
         ax.scatter(grid[best,0], pred[best], marker='*', s=140, label='Predicted maximum')
         ax.set(title=label, xlabel='Belt angle (deg)', ylabel='Survival time (s)',
                xlim=(low, high), ylim=(0, max(1., y.max(), pred.max())*1.12))
         ax.grid(alpha=.25)
         ax.legend()
     fig.suptitle('Survival optimization | Collision ON | layout A (assumed)')
+    # AI 활용: GPT에 분석 대상별 파일명을 구성하고 데이터, 오차,
+    # 최적화 결과 및 그래프를 자동 저장하도록 요청함.
     prefix = folder / f'optimization_{args.shape}_{args.joint}'
     save_csv(prefix.with_name(prefix.name+'_data.csv'), rows)
     save_csv(prefix.with_name(prefix.name+'_summary.csv'), summaries)
